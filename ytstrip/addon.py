@@ -4,8 +4,8 @@ import ipaddress
 import json
 import os
 import re
-import subprocess
 import socket
+import subprocess
 import threading
 import time
 
@@ -17,17 +17,24 @@ NODE_IP = ipaddress.ip_address(os.environ["YTSTRIP_IP"])  # tailnet IP of the yt
 HOST = "youtubei.googleapis.com"
 PATTERN = re.compile(
     r"^/youtubei/v1/"
-    r"(browse|next|player|search|reel/reel_watch_sequence|guide|account/get_setting|get_watch|config)(\?.*)?$"
+    r"(browse|next|player|search|reel/reel_watch_sequence|guide|account/get_setting|get_watch)(\?.*)?$"
 )
+AD_BREAK = re.compile(r"^/youtubei/v1/player/ad_break(\?.*)?$")
 
 
 # The iOS app can fetch the player response through googlevideo "onesie" requests, which bypass
-# this proxy and keep the ads. Its keys come in a hot config inside these responses:
+# this proxy and keep pre-roll/mid-roll ads. Its keys arrive in hotConfigGroup inside responseContext:
 # responseContext(1) > globalConfigGroup(16) > hotConfigGroup(7) > mediaHotConfig(138536474)
-# > onesieHotConfig(146311580). Without them the app falls back to /player, which we strip.
+# > onesieHotConfig(146311580). Deleting onesieHotConfig alone leaves a previously cached 3-day key
+# intact if the phone received hotConfigGroup during a Tailscale reconnect, and leaving hot_hash_data
+# unchanged lets the client ignore the rewritten config. Instead we replace onesieHotConfig with an
+# expired/disabled message and tag hot_hash_data (field 4 of globalConfigGroup) so the app always
+# overwrites any unstripped cache as soon as it reconnects through this proxy.
 ONESIE_PATH = [1, 16, 7, 138536474]
 ONESIE_FIELD = 146311580
-HOT_CONFIG = re.compile(r"^/youtubei/v1/(log_event|config)(\?.*)?$")
+HOT_HASH_PATH = [1, 16]
+HOT_HASH_FIELD = 4
+HOT_HASH_TAG = b"\x98\x06\x01"  # 3-byte unknown protobuf varint (field 99 = 1); keeps base64 alignment
 
 
 def varint(b, i):
@@ -50,8 +57,12 @@ def enc_varint(n):
             return bytes(out)
 
 
-def drop_field(msg, path, field):
-    """Return msg with `field` removed from the submessage at `path`, or None if absent."""
+# OnesieHotConfig with keyExpiresInSeconds(3)=0 and useHotConfigToCreateOnesieRequest(30)=false.
+DISABLED_ONESIE = enc_varint(3 << 3) + enc_varint(0) + enc_varint(30 << 3) + enc_varint(0)
+
+
+def rewrite_field(msg, path, field, replacement):
+    """Rewrite length-delimited `field` at `path`. `replacement` is None (drop), bytes, or fn(old)->bytes|None."""
     out, i, hit = bytearray(), 0, False
     while i < len(msg):
         start = i
@@ -67,10 +78,16 @@ def drop_field(msg, path, field):
             ln, j = varint(msg, i)
             i = j + ln
             if not path and num == field:
-                hit = True
-                continue
+                if replacement is None:
+                    hit = True
+                    continue
+                new_val = replacement(msg[j:i]) if callable(replacement) else replacement
+                if new_val is not None:
+                    out += enc_varint(key) + enc_varint(len(new_val)) + new_val
+                    hit = True
+                    continue
             if path and num == path[0]:
-                sub = drop_field(msg[j:i], path[1:], field)
+                sub = rewrite_field(msg[j:i], path[1:], field, replacement)
                 if sub is not None:
                     out += enc_varint(key) + enc_varint(len(sub)) + sub
                     hit = True
@@ -79,6 +96,78 @@ def drop_field(msg, path, field):
             return None  # groups: not used by these messages
         out += msg[start:i]
     return bytes(out) if hit else None
+
+
+def drop_field(msg, path, field):
+    return rewrite_field(msg, path, field, None)
+
+
+def keep_fields(msg, keep):
+    """Return `msg` keeping only top-level field numbers in `keep`, or None if nothing was dropped."""
+    out, i, dropped = bytearray(), 0, False
+    while i < len(msg):
+        start = i
+        key, i = varint(msg, i)
+        num, wt = key >> 3, key & 7
+        if wt == 0:
+            _, i = varint(msg, i)
+        elif wt == 1:
+            i += 8
+        elif wt == 5:
+            i += 4
+        elif wt == 2:
+            ln, j = varint(msg, i)
+            i = j + ln
+        else:
+            return None
+        if num in keep:
+            out += msg[start:i]
+        else:
+            dropped = True
+    return bytes(out) if dropped else None
+
+
+def _b64_decode(s):
+    urlsafe = "-" in s or "_" in s
+    norm = s.replace("-", "+").replace("_", "/") if urlsafe else s
+    raw = base64.b64decode(norm + "=" * (-len(norm) % 4), validate=True)
+    return raw, urlsafe, s.endswith("=")
+
+
+def _b64_encode(raw, urlsafe, keep_pad):
+    out = (base64.urlsafe_b64encode(raw) if urlsafe else base64.b64encode(raw)).decode("ascii")
+    return out if keep_pad else out.rstrip("=")
+
+
+def tag_hot_hash(val):
+    try:
+        s = val.decode("ascii")
+        raw, urlsafe, keep_pad = _b64_decode(s)
+        if raw.endswith(HOT_HASH_TAG):
+            return None
+        return _b64_encode(raw + HOT_HASH_TAG, urlsafe, keep_pad).encode("ascii")
+    except Exception:
+        return None if val.endswith(b"-y") else val + b"-y"
+
+
+def untag_hot_hash(s):
+    try:
+        raw, urlsafe, keep_pad = _b64_decode(s)
+        if raw.endswith(HOT_HASH_TAG):
+            return _b64_encode(raw[:-len(HOT_HASH_TAG)], urlsafe, keep_pad)
+    except Exception:
+        if s.endswith("-y"):
+            return s[:-2]
+    return None
+
+
+def disable_onesie(msg):
+    """Replace onesieHotConfig with a disabled copy and tag hot_hash_data, or return None if absent."""
+    out = rewrite_field(msg, ONESIE_PATH, ONESIE_FIELD, DISABLED_ONESIE)
+    if out is None:
+        return None
+    tagged = rewrite_field(out, HOT_HASH_PATH, HOT_HASH_FIELD, tag_hot_hash)
+    return tagged if tagged is not None else out
 
 
 def log(line):
@@ -102,15 +191,25 @@ class YtStrip:
 
     def real_ip(self):
         # The Mac mini's own resolver follows the same split DNS rule and would hand back
-        # yt-proxy, so the proxy would dial itself. Ask a public resolver instead.
+        # yt-proxy, so the proxy would dial itself. Ask public resolvers instead.
         if self.upstream and time.time() < self.upstream[1]:
             return self.upstream[0]
         qname = b"".join(bytes([len(p)]) + p.encode() for p in HOST.split(".")) + b"\0"
         query = b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + qname + b"\x00\x01\x00\x01"
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.settimeout(3)
-            s.sendto(query, ("1.1.1.1", 53))
-            r = s.recv(4096)
+        r = None
+        for resolver in ("1.1.1.1", "8.8.8.8"):
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.settimeout(2)
+                    s.sendto(query, (resolver, 53))
+                    r = s.recv(4096)
+                    break
+            except OSError:
+                continue
+        if r is None:
+            if self.upstream:
+                return self.upstream[0]
+            raise RuntimeError(f"DNS lookup timed out for {HOST}")
         i, ancount = len(query), int.from_bytes(r[6:8], "big")
         for _ in range(ancount):  # answer names are 2-byte compression pointers
             rtype, ttl, rdlen = int.from_bytes(r[i + 2:i + 4], "big"), int.from_bytes(r[i + 6:i + 10], "big"), int.from_bytes(r[i + 10:i + 12], "big")
@@ -129,10 +228,15 @@ class YtStrip:
 
     def request(self, flow: http.HTTPFlow):
         flow.request.host_header = HOST  # keep the real name when dialing the resolved IP
-        if HOT_CONFIG.match(flow.request.path):
-            # Without the hash of its cached hot config the server sends the config again, so the
-            # app replaces its cached onesie keys with our stripped copy.
-            flow.request.headers.pop("x-youtube-hot-hash-data", None)
+        h = flow.request.headers.get("x-youtube-hot-hash-data")
+        if h:
+            orig = untag_hot_hash(h)
+            if orig is not None:
+                flow.request.headers["x-youtube-hot-hash-data"] = orig
+            else:
+                # App holds an unstripped hot config (e.g. from a Tailscale reconnect).
+                # Drop the hash so Google resends hotConfigGroup and we overwrite its onesie keys.
+                flow.request.headers.pop("x-youtube-hot-hash-data", None)
 
     def dns_request(self, flow: dns.DNSFlow):
         q = flow.request.question
@@ -143,34 +247,42 @@ class YtStrip:
             flow.response = flow.request.fail(dns.response_codes.REFUSED)  # not an open resolver
 
     def response(self, flow: http.HTTPFlow):
-        if HOT_CONFIG.match(flow.request.path) and flow.response.status_code == 200 and flow.response.content:
+        if flow.response.status_code != 200 or not flow.response.content:
+            return
+        if AD_BREAK.match(flow.request.path):
+            size = len(flow.response.content)
             try:
-                stripped = drop_field(flow.response.content, ONESIE_PATH, ONESIE_FIELD)
+                stripped = keep_fields(flow.response.content, {1})  # keep responseContext only
             except IndexError:
                 stripped = None
             if stripped is not None:
                 flow.response.content = stripped
-                log(f"onesie keys dropped from {flow.request.path[:40]}")
-            return
-        if not PATTERN.match(flow.request.path) or flow.response.status_code != 200:
-            return
-        started = time.time()
-        msg = json.dumps({
-            "url": f"https://{HOST}{flow.request.path}",
-            "reqHeaders": dict(flow.request.headers),
-            "status": flow.response.status_code,
-            "headers": dict(flow.response.headers),
-            "body": base64.b64encode(flow.response.content or b"").decode(),
-        })
-        with self.lock:
-            p = self.worker()
-            p.stdin.write(msg + "\n")
-            p.stdin.flush()
-            out = json.loads(p.stdout.readline() or '{"body": null}')
-        size = len(flow.response.content or b"")
-        if out["body"]:
-            flow.response.content = base64.b64decode(out["body"])
-        log(f"strip {flow.request.path[:60]} {size} -> {len(flow.response.content) if out['body'] else 'unchanged'} {time.time() - started:.2f}s")
+            log(f"ad_break {size} -> {len(flow.response.content) if stripped is not None else 'unchanged'}")
+        elif PATTERN.match(flow.request.path):
+            started = time.time()
+            msg = json.dumps({
+                "url": f"https://{HOST}{flow.request.path}",
+                "reqHeaders": dict(flow.request.headers),
+                "status": flow.response.status_code,
+                "headers": dict(flow.response.headers),
+                "body": base64.b64encode(flow.response.content).decode(),
+            })
+            with self.lock:
+                p = self.worker()
+                p.stdin.write(msg + "\n")
+                p.stdin.flush()
+                out = json.loads(p.stdout.readline() or '{"body": null}')
+            size = len(flow.response.content)
+            if out["body"]:
+                flow.response.content = base64.b64decode(out["body"])
+            log(f"strip {flow.request.path[:60]} {size} -> {len(flow.response.content) if out['body'] else 'unchanged'} {time.time() - started:.2f}s")
+        try:
+            no_onesie = disable_onesie(flow.response.content)
+        except IndexError:
+            no_onesie = None
+        if no_onesie is not None:
+            flow.response.content = no_onesie
+            log(f"onesie disabled in {flow.request.path[:40]}")
 
 
 addons = [YtStrip()]
