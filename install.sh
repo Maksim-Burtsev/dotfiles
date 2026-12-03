@@ -189,8 +189,7 @@ link_dotfiles() {
   done
   link_file "$DOTFILES_DIR/mailctl/mailctl" "$HOME/.local/bin/mailctl"
 
-  # Decision desk for agents' questions, also on the tailnet at /desk (see desk/README.md).
-  link_file "$DOTFILES_DIR/desk/dev.mburtsev.desk.plist" "$HOME/Library/LaunchAgents/dev.mburtsev.desk.plist"
+  # Decision desk runs on demand (`desk/run.sh`); disabled from auto-start 2026-12-03.
 
   # The machine's load once a minute into ~/.local/state/load.log, read by merl's night runs.
   link_file "$DOTFILES_DIR/load-log/dev.mburtsev.load-log.plist" "$HOME/Library/LaunchAgents/dev.mburtsev.load-log.plist"
