@@ -71,4 +71,18 @@ assert not a.PATTERN.match("/youtubei/v1/player/ad_break")
 assert a.PATTERN.match("/youtubei/v1/player?id=abc")
 assert a.PATTERN.match("/youtubei/v1/get_watch?id=abc")
 
+# 6. drop_feed_ads drops ad items wherever an itemSectionRenderer sits, incl. the 2026-12 ad-slot wrapper
+ad_item = f(1, f(153515154, f(172660663, f(1, b"https://www.youtube.com/pagead/conversion")
+                                       + f(2, f(183314536, f(1, b"video_display_button_group_layout.eml-fe"))))))
+video_item = f(1, f(153515154, f(172660663, f(2, f(183314536, f(1, b"lockup.eml-fe"))))))
+section = f(50195462, ad_item + video_item + f(4, b"tracking"))
+feed = f(1, b"ctx") + f(10, f(49399797, f(32, f(1, f(6, f(1, section) + f(2, b"cont"))))))
+clean_feed = a.drop_feed_ads(feed)
+assert clean_feed is not None and b"pagead" not in clean_feed
+assert b"lockup.eml-fe" in clean_feed and b"tracking" in clean_feed and b"cont" in clean_feed
+assert a.drop_feed_ads(clean_feed) is None
+assert a.drop_feed_ads(f(10, f(49399797, f(1, f(50195462, video_item))))) is None  # no ad: untouched
+assert a.FEED.match("/youtubei/v1/browse") and a.FEED.match("/youtubei/v1/next?x=1")
+assert not a.FEED.match("/youtubei/v1/player")
+
 print("ok")

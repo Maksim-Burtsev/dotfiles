@@ -19,6 +19,7 @@ PATTERN = re.compile(
     r"^/youtubei/v1/"
     r"(browse|next|player|search|reel/reel_watch_sequence|guide|account/get_setting|get_watch)(\?.*)?$"
 )
+FEED = re.compile(r"^/youtubei/v1/(browse|next|search)(\?.*)?$")
 AD_BREAK = re.compile(r"^/youtubei/v1/player/ad_break(\?.*)?$")
 
 
@@ -170,6 +171,50 @@ def disable_onesie(msg):
     return tagged if tagged is not None else out
 
 
+# Feed ads the script misses: since 2026-12 the app loads in-feed ads through extra browse calls whose
+# items sit under a wrapper the script does not know (onResponseReceivedAction > 49399797 > 32 > 1 > 6 > 1).
+# Wherever an itemSectionRenderer appears, drop its items (field 1) that carry Google ad markers, as the
+# script does on the paths it knows. Markers are checked per item, so a normal video next to an ad stays.
+ITEM_SECTION_KEY = enc_varint(50195462 << 3 | 2)  # itemSectionRenderer
+ELEMENT_KEY = enc_varint(153515154 << 3 | 2)  # elementRenderer
+AD_MARKERS = (b"/pagead/", b"googleadservices.com", b"engagement_panel_about_this_ad")
+
+
+def drop_feed_ads(msg, in_section=False):
+    """Return msg without ad items, or None if there were none (or msg is not a message)."""
+    out, i, hit = bytearray(), 0, False
+    while i < len(msg):
+        start = i
+        key, i = varint(msg, i)
+        num, wt = key >> 3, key & 7
+        if wt == 0:
+            _, i = varint(msg, i)
+        elif wt == 1:
+            i += 8
+        elif wt == 5:
+            i += 4
+        elif wt == 2:
+            ln, j = varint(msg, i)
+            i = j + ln
+            body = msg[j:i]
+            if i <= len(msg) and any(m in body for m in AD_MARKERS):
+                if in_section and num == 1 and ELEMENT_KEY in body:
+                    hit = True
+                    continue
+                if num == 50195462 or ITEM_SECTION_KEY in body:
+                    sub = drop_feed_ads(body, in_section=(num == 50195462))
+                    if sub is not None:
+                        out += enc_varint(key) + enc_varint(len(sub)) + sub
+                        hit = True
+                        continue
+        else:
+            return None
+        if i > len(msg):
+            return None
+        out += msg[start:i]
+    return bytes(out) if hit else None
+
+
 def log(line):
     with open(os.path.expanduser("~/Library/Logs/ytstrip/strip.log"), "a") as f:
         f.write(time.strftime("%H:%M:%S ") + line + "\n")
@@ -276,6 +321,14 @@ class YtStrip:
             if out["body"]:
                 flow.response.content = base64.b64decode(out["body"])
             log(f"strip {flow.request.path[:60]} {size} -> {len(flow.response.content) if out['body'] else 'unchanged'} {time.time() - started:.2f}s")
+        if FEED.match(flow.request.path):
+            try:
+                no_ads = drop_feed_ads(flow.response.content)
+            except IndexError:
+                no_ads = None
+            if no_ads is not None:
+                log(f"feed ads dropped in {flow.request.path[:40]} {len(flow.response.content)} -> {len(no_ads)}")
+                flow.response.content = no_ads
         try:
             no_onesie = disable_onesie(flow.response.content)
         except IndexError:
