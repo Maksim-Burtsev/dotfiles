@@ -86,3 +86,13 @@ assert a.FEED.match("/youtubei/v1/browse") and a.FEED.match("/youtubei/v1/next?x
 assert not a.FEED.match("/youtubei/v1/player")
 
 print("ok")
+
+# A config without onesie keys still gets its hash tagged, so an untagged hash in a request proves a bypass
+plain = f(1, f(16, f(4, hot_hash) + f(7, f(9, b"sibling")))) + v(2, 150)
+assert a.disable_onesie(plain) is None
+t = a.tag_config(plain)
+assert t is not None and b"sibling" in t and t.endswith(v(2, 150))
+sent = t[t.index(b"CJPw"):].split(b"\x3a")[0]  # tagged hash as the app would echo it (field 7 key = 0x3a)
+assert a.untag_hot_hash(sent.decode()) == hot_hash.decode()
+assert a.tag_config(t) is None and a.untag_hot_hash(hot_hash.decode()) is None
+print("tag_config ok")

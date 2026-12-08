@@ -171,6 +171,13 @@ def disable_onesie(msg):
     return tagged if tagged is not None else out
 
 
+def tag_config(msg):
+    """Tag hot_hash_data in a response that carries a hot config without onesie keys, or return None.
+    With every config that passes through here tagged, an untagged hash in a request means the app
+    fetched a config around the proxy."""
+    return rewrite_field(msg, HOT_HASH_PATH, HOT_HASH_FIELD, tag_hot_hash)
+
+
 # Feed ads the script misses: since 2026-12 the app loads in-feed ads through extra browse calls whose
 # items sit under a wrapper the script does not know (onResponseReceivedAction > 49399797 > 32 > 1 > 6 > 1).
 # Wherever an itemSectionRenderer appears, drop its items (field 1) that carry Google ad markers, as the
@@ -217,7 +224,7 @@ def drop_feed_ads(msg, in_section=False):
 
 def log(line):
     with open(os.path.expanduser("~/Library/Logs/ytstrip/strip.log"), "a") as f:
-        f.write(time.strftime("%H:%M:%S ") + line + "\n")
+        f.write(time.strftime("%m-%d %H:%M:%S ") + line + "\n")
 
 
 class YtStrip:
@@ -282,6 +289,7 @@ class YtStrip:
                 # App holds an unstripped hot config (e.g. from a Tailscale reconnect).
                 # Drop the hash so Google resends hotConfigGroup and we overwrite its onesie keys.
                 flow.request.headers.pop("x-youtube-hot-hash-data", None)
+                log(f"BYPASS: untagged hot hash in {flow.request.path[:40]} (the app got a config around the proxy)")
 
     def dns_request(self, flow: dns.DNSFlow):
         q = flow.request.question
@@ -336,6 +344,13 @@ class YtStrip:
         if no_onesie is not None:
             flow.response.content = no_onesie
             log(f"onesie disabled in {flow.request.path[:40]}")
+        else:
+            try:
+                tagged = tag_config(flow.response.content)
+            except IndexError:
+                tagged = None
+            if tagged is not None:
+                flow.response.content = tagged
 
 
 addons = [YtStrip()]
