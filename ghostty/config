@@ -10,7 +10,9 @@ theme = TokyoNight Moon
 background-opacity = 0.947
 window-width = 91
 window-height = 30
-cursor-style = bar
+# Thick block cursor; no-cursor stops shell integration from turning it back into a bar at the prompt
+cursor-style = block
+shell-integration-features = no-cursor
 cursor-style-blink = false
 macos-option-as-alt = false
 
