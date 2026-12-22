@@ -166,6 +166,12 @@ h1 { margin: 0; font-size: clamp(28px, 2.6vw, 48px); line-height: 1.12; font-wei
 .otitle b { font-size: 23px; font-weight: 600; letter-spacing: -.01em; }
 .badge { display: inline-flex; align-items: center; gap: 5px; height: 27px; padding: 0 10px; border-radius: 8px; font-size: 14px; font-weight: 600; }
 .badge.rec { color: var(--add); background: var(--add-soft); }
+.badge.gem { color: var(--accent); background: var(--accent-soft); }
+.pair { display: grid; gap: 16px; min-width: 0; }
+.shot { display: grid; gap: 7px; min-width: 0; }
+.shot .lbl { font-size: 14px; font-weight: 600; color: var(--del); }
+.shot + .shot .lbl { color: var(--add); }
+.shot .screen { margin: 0; }
 .badge.mine { color: var(--accent); background: var(--accent-soft); display: none; }
 .row.sel .badge.mine { display: inline-flex; animation: pop .45s var(--spring); }
 .rule { margin: 0; max-width: 70ch; font-size: 18px; }
@@ -455,8 +461,10 @@ function screen(m) {
   return fig;
 }
 
+const shot = (label, m) => { const fig = screen(m); return fig && h('div', { class: 'shot' }, h('span', { class: 'lbl', text: label }), fig); };
+
 function body(m, ...txt) {
-  const fig = screen(m);
+  const fig = m.was ? h('div', { class: 'pair' }, shot('сейчас', m.was), shot('станет', m)) : screen(m);
   return h('div', { class: 'body' + (fig ? ' split' : '') }, h('div', { class: 'txt' }, ...txt), fig);
 }
 
@@ -492,6 +500,7 @@ function renderCard(dir) {
       body(o,
         h('div', { class: 'otitle' }, h('b', {}, ...String(o.name).split('`').map((part, n) => n % 2 ? h('code', { text: part }) : part)),
           o.rec ? h('span', { class: 'badge rec' }, icon('star', true), 'рекомендую') : null,
+          o.gem ? h('span', { class: 'badge gem' }, icon('sparkle', true), o.rec ? 'Gemini тоже' : 'Gemini за это') : null,
           h('span', { class: 'badge mine' }, icon('check-bold'), 'твой выбор')),
         o.rule ? rich('rule', o.rule) : null,
         keys(o.keys),
@@ -501,7 +510,7 @@ function renderCard(dir) {
     rows.append(row);
   }
 
-  const facts = [['Почему так', c.why], ['Как у других', c.elsewhere], ['Не меняется', c.unchanged]].filter(f => f[1]);
+  const facts = [['Почему так', c.why], ['Что советует Gemini', c.gemini], ['Как у других', c.elsewhere], ['Не меняется', c.unchanged]].filter(f => f[1]);
   const recKeys = c.options.filter(o => o.rec).map(o => o.key);
   refs.rec = recKeys.length ? h('button', { class: 'btn go', type: 'button', onclick: () => save(c.id, { pick: recKeys, status: 'answered' }) }) : null;
   refs.later = h('button', { class: 'btn', type: 'button', onclick: () => later(c) }, icon('clock'), 'Отложить', h('kbd', { text: 'L' }));
@@ -635,7 +644,7 @@ function paint() {
     const recKeys = c.options.filter(o => o.rec).map(o => o.key);
     const on = recKeys.join() === p.join();
     r.rec.classList.toggle('on', on);
-    r.rec.replaceChildren(...[icon(on ? 'check-circle' : 'check', on), on ? 'Выбрано как рекомендую' : 'Как рекомендую: ' + recKeys.join(' + '), on ? null : h('kbd', { text: 'R' })].filter(Boolean));
+    r.rec.replaceChildren(...[icon(on ? 'check-circle' : 'check', on), on ? 'Выбрано как рекомендую' : recKeys.length > 3 ? 'Взять все ' + recKeys.length : 'Как рекомендую: ' + recKeys.join(' + '), on ? null : h('kbd', { text: 'R' })].filter(Boolean));
   }
   r.later.setAttribute('aria-pressed', String(a.status === 'later'));
   r.next.hidden = !(answered(a) && neighbour(1));
@@ -708,9 +717,9 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyP' && S.projects.length > 1) { e.preventDefault(); switchProject(S.projects[(S.projects.indexOf(S.project) + 1) % S.projects.length]); return; }
   const c = S.byId[S.cur];
   if (!c) return;
-  const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+  const letter = /^(?:Key|Digit)([A-Z1-9])$/.exec(e.code)?.[1];
   if (!letter) return;
-  if ('ABCD'.includes(letter) && c.options.some(o => o.key === letter)) { e.preventDefault(); pick(c, letter); }
+  if (/[A-D1-9]/.test(letter) && c.options.some(o => o.key === letter)) { e.preventDefault(); pick(c, letter); }
   else if (letter === 'R' && S.refs?.rec) { e.preventDefault(); S.refs.rec.click(); }
   else if (letter === 'L') { e.preventDefault(); later(c); }
   else if (letter === 'N') { e.preventDefault(); S.refs?.note.focus(); S.refs?.note.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
