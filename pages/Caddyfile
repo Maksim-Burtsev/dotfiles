@@ -1,0 +1,17 @@
+{
+	admin off
+	auto_https off
+}
+
+# No host in the address: tailscale serve passes the tailnet name on, and Caddy answers an unknown
+# host with an empty 200.
+http://:8750 {
+	bind 127.0.0.1
+	root {$HOME}/.local/share/pages
+	encode
+	# An agent rewrites a page and the phone must show the new one on reload.
+	header Cache-Control no-cache
+	file_server browse {
+		hide .git .env .DS_Store
+	}
+}

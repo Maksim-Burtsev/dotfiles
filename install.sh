@@ -194,6 +194,12 @@ link_dotfiles() {
   # The machine's load once a minute into ~/.local/state/load.log, read by merl's night runs.
   link_file "$DOTFILES_DIR/load-log/dev.mburtsev.load-log.plist" "$HOME/Library/LaunchAgents/dev.mburtsev.load-log.plist"
 
+  # After a power cut: the terminal chats come back (comeback/), pages shared over Tailscale are served (pages/).
+  run_or_print mkdir -p "$HOME/.local/share/pages"
+  for p in comeback pages; do
+    link_file "$DOTFILES_DIR/$p/dev.mburtsev.$p.plist" "$HOME/Library/LaunchAgents/dev.mburtsev.$p.plist"
+  done
+
   if [[ -d "$HOME/open-source/batcave/.git" ]]; then
     # YouTube app ad stripping for the phones over Tailscale; see ytstrip/README.md.
     run_or_print mkdir -p "$HOME/Library/Logs/ytstrip" "$HOME/.local/share/ytstrip"

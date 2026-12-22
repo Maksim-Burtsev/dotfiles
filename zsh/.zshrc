@@ -26,3 +26,13 @@ export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 
 [ -f "$HOME/.zshrc.local" ] && source "$HOME/.zshrc.local"
 
+# After a reboot a Ghostty tab picks up the Claude or Gemini chat it had (comeback/comeback.py).
+_comeback="${XDG_STATE_HOME:-$HOME/.local/state}/comeback.done"
+if [[ $TERM_PROGRAM == ghostty && -t 0 && -r $_comeback && "$(<$_comeback)" != "$(sysctl -n kern.bootsessionuuid)" ]]; then
+  _comeback="$("${${(%):-%x}:A:h:h}/comeback/comeback.py" claim)"
+  if [[ -n $_comeback ]]; then
+    # Typed at the first prompt, so Ctrl+Z works; the leading space keeps it out of the history.
+    _comeback_type() { add-zle-hook-widget -d line-init _comeback_type; BUFFER=" $_comeback"; zle accept-line }
+    autoload -Uz add-zle-hook-widget && add-zle-hook-widget line-init _comeback_type
+  fi
+fi

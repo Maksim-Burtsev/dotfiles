@@ -14,6 +14,9 @@ Personal macOS dotfiles and bootstrap scripts.
 - `iterm/` - iTerm dynamic profile, a twin of the Ghostty setup: Monaco 15, TokyoNight Moon, the same split, tab and prompt-editing keys. Symlinked into `~/Library/Application Support/iTerm2/DynamicProfiles/`; `macos/defaults.sh` makes it the default profile.
 - `mailctl/` - `mailctl`, an IMAP client for agents and for hand use; symlinked into `~/.local/bin`. Mailboxes are described in `~/.config/mailctl/accounts.toml` (not tracked), passwords live in the Keychain under the `mailctl` service.
 - `macos/` - `defaults.sh` for appearance, menu bar, Finder, keyboard and input sources, screenshots, sound, Dock, and Mission Control. `power.sh` for sleep timers and the lock screen; it is separate because it needs `sudo` and the login password.
+  `autologin.sh` turns FileVault off and automatic login on for a desktop that has to come back alone after a power cut; it refuses to run on a laptop, and `install.sh` never calls it.
+- `comeback/` - after a reboot, puts the Claude Code and Gemini chats back into their Ghostty tabs and gets Remote Control going again. `comeback.py` has the details.
+- `pages/` - one Caddy server for the pages agents share over Tailscale; a page is a symlink in `~/.local/share/pages`. `run.sh` has the setup line.
 - `vscode/` - VSCode settings and keybindings.
 - `zsh/` - zsh startup config (`.zshrc`, `.zprofile`) and aliases.
 
