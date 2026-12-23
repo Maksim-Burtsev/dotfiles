@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadType</key><string>Configuration</string>
+	<key>PayloadVersion</key><integer>1</integer>
+	<key>PayloadIdentifier</key><string>dev.mburtsev.ytstrip-dns</string>
+	<key>PayloadUUID</key><string>1AA505CA-5548-43F1-BA09-945A2044FD5A</string>
+	<key>PayloadDisplayName</key><string>ytstrip DNS (YouTube API only)</string>
+	<key>PayloadDescription</key><string>Resolves the YouTube app's API host only through the yt-proxy node, so the app cannot reach Google around the ad stripper. Remove this profile to undo.</string>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadType</key><string>com.apple.dnsSettings.managed</string>
+			<key>PayloadVersion</key><integer>1</integer>
+			<key>PayloadIdentifier</key><string>dev.mburtsev.ytstrip-dns.settings</string>
+			<key>PayloadUUID</key><string>017A99CC-E808-41E9-AF52-39C778494665</string>
+			<key>PayloadDisplayName</key><string>ytstrip DNS (YouTube API only)</string>
+			<key>DNSSettings</key>
+			<dict>
+				<key>DNSProtocol</key><string>TLS</string>
+				<key>ServerAddresses</key><array><string>@IP@</string></array>
+				<key>ServerName</key><string>@NAME@</string>
+				<key>SupplementalMatchDomains</key><array><string>youtubei.googleapis.com</string></array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

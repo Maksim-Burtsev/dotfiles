@@ -13,7 +13,8 @@ from mitmproxy import dns, http
 from mitmproxy.proxy import server_hooks
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NODE_IP = ipaddress.ip_address(os.environ["YTSTRIP_IP"])  # tailnet IP of the yt-proxy node
+NODE_IP = ipaddress.ip_address(os.environ["YTSTRIP_IP"])  # tailnet IPs of the yt-proxy node
+NODE_IP6 = ipaddress.ip_address(os.environ["YTSTRIP_IP6"])
 HOST = "youtubei.googleapis.com"
 PATTERN = re.compile(
     r"^/youtubei/v1/"
@@ -294,7 +295,11 @@ class YtStrip:
     def dns_request(self, flow: dns.DNSFlow):
         q = flow.request.question
         if q and q.name.rstrip(".").lower() == HOST:
-            answers = [dns.ResourceRecord.A(q.name, NODE_IP, ttl=300)] if q.type == dns.types.A else []
+            answers = []
+            if q.type == dns.types.A:
+                answers = [dns.ResourceRecord.A(q.name, NODE_IP, ttl=300)]
+            elif q.type == dns.types.AAAA:  # an empty answer here would leave IPv6 open to other resolvers
+                answers = [dns.ResourceRecord.AAAA(q.name, NODE_IP6, ttl=300)]
             flow.response = flow.request.succeed(answers)
         else:
             flow.response = flow.request.fail(dns.response_codes.REFUSED)  # not an open resolver

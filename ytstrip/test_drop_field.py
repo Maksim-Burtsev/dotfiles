@@ -8,7 +8,7 @@ for name in ["mitmproxy", "mitmproxy.dns", "mitmproxy.http", "mitmproxy.proxy", 
 sys.modules["mitmproxy"].dns = sys.modules["mitmproxy.dns"]
 sys.modules["mitmproxy"].http = sys.modules["mitmproxy.http"]
 sys.modules["mitmproxy.proxy"].server_hooks = sys.modules["mitmproxy.proxy.server_hooks"]
-os.environ.setdefault("YTSTRIP_IP", "127.0.0.1")
+os.environ.update(YTSTRIP_IP="127.0.0.1", YTSTRIP_IP6="::1")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import addon as a  # noqa: E402
 
