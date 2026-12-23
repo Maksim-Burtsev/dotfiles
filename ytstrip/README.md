@@ -33,7 +33,10 @@ Then on each phone, in Safari (use the node's full `*.ts.net` name):
 1. Open `http://<yt-proxy name>/ytstrip.crt`, install the profile, and turn it on in
    Settings → General → About → Certificate Trust Settings.
 2. Open `http://<yt-proxy name>/ytstrip-dns.mobileconfig` and install it (Settings → Profile
-   Downloaded). See below for why. Not verified on iOS yet.
+   Downloaded). See below for why.
+3. iOS 27 and later: Settings → Wi-Fi → turn off Connectivity Assist. It is on by default after an update
+   from Wi-Fi Assist, and it sends requests over cellular, with the carrier's DNS, when Wi-Fi looks slow.
+   [Apple says to turn it off for ad blockers](https://support.apple.com/en-us/127686).
 
 ## Ads are back while Tailscale says "Connected"
 
@@ -43,9 +46,12 @@ tunnel is down or reconnecting: it then keeps that connection after the tunnel i
 player request to `*.googlevideo.com/initplayback`, past this proxy, until the proxy replaces that config.
 
 - Now: force-quit YouTube with Tailscale on and open it again. Toggling Tailscale makes it worse.
-- For good: the DNS profile. It sends `youtubei.googleapis.com` to this node over DNS over TLS even when
-  Tailscale's own split DNS is not in effect, so the app cannot learn Google's address. The cost: with
-  Tailscale off or this Mac down, YouTube does not load.
+- iOS 27's Connectivity Assist does the same with the tunnel up, by sending requests over cellular. Turn it
+  off (step 3 above). It was on and had used 203 MB on the phone that saw about four bypasses a day.
+- The DNS profile sends `youtubei.googleapis.com` to this node over DNS over TLS even when Tailscale's own
+  split DNS is not in effect. With Tailscale off YouTube then hangs instead of going direct (92 s tested).
+  It does not cover the moment the tunnel comes back while YouTube is open: the app still slipped out in
+  both tests. The cost: with Tailscale off or this Mac down, YouTube does not load.
 - `BYPASS` lines in `~/Library/Logs/ytstrip/strip.log` count these direct contacts.
 
 Turning it off: remove the DNS profile from the phone (or pick Automatic in Settings → General → VPN &
