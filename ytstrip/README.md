@@ -54,5 +54,5 @@ player request to `*.googlevideo.com/initplayback`, past this proxy, until the p
   both tests. The cost: with Tailscale off or this Mac down, YouTube does not load.
 - `BYPASS` lines in `~/Library/Logs/ytstrip/strip.log` count these direct contacts.
 
-Turning it off: remove the DNS profile from the phone (or pick Automatic in Settings → General → VPN &
-Device Management → DNS), then the split DNS entry in the Tailscale admin console.
+Turning it off: remove the DNS profile from the phone (Settings → General → VPN & Device Management), then
+the split DNS entry in the Tailscale admin console.
