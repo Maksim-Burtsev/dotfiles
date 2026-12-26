@@ -33,7 +33,7 @@ PHONE_CHATS = 4 * 3600  # s. How long `claude remote-control` takes its own sess
 
 
 def run(*cmd):
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace").stdout
 
 
 def boot_id():
@@ -95,7 +95,7 @@ def open_chats():
     if not tools:
         return {}
 
-    cwd, conversation, pid, fd = {}, {}, None, None
+    cwd, conversation, logs, pid, fd = {}, {}, {}, None, None
     pids = {p for pid, (_, ppid, _) in tools.items() for p in (pid, ppid)}
     for line in run("lsof", "-nP", "-Fpfn", "-p", ",".join(pids)).splitlines():
         kind, value = line[0], line[1:]
@@ -106,9 +106,22 @@ def open_chats():
         elif kind == "n" and fd == "cwd":
             cwd[pid] = value
         elif kind == "n":
-            m = re.search(r"/presence/([0-9a-f-]{36})\.lock$", value)  # agy holds it for the chat on screen
+            m = re.search(r"/presence/([0-9a-f-]{36})\.lock$", value)  # standalone agy holds it for the chat on screen
             if m and os.path.exists(f"{HOME}/.gemini/antigravity-cli/conversations/{m[1]}.db"):
                 conversation[pid] = m[1]
+            elif "/antigravity-cli/log/cli-" in value and value.endswith(".log"):
+                logs[pid] = value
+    for pid, log in logs.items():  # attached to the shared server: the daemon holds presence/, client logs the chat
+        if pid not in conversation:
+            try:
+                with open(log, "rb") as f:
+                    found = re.findall(rb"Streaming conversation ([0-9a-f-]{36})", f.read())
+                if found:
+                    chat = found[-1].decode()
+                    if os.path.exists(f"{HOME}/.gemini/antigravity-cli/conversations/{chat}.db"):
+                        conversation[pid] = chat
+            except OSError:
+                pass
 
     chats = {}
     for pid, (tool, ppid, flags) in tools.items():
@@ -177,6 +190,54 @@ def keep_phone_chats(down_at):
             os.utime(p)
 
 
+def keep_agy_daemon():
+    """Keeps `agy`'s Remote Control daemon alive, on the current cask binary, and with a terminal PATH."""
+    plist = HOME + "/Library/LaunchAgents/com.google.antigravity-cli-daemon.plist"
+    if not os.path.exists(plist) or not shutil.which("agy"):
+        return
+    alive = fresh = zsh_env = False
+    try:
+        with open(plist, "rb") as f:
+            zsh_env = plistlib.load(f).get("ProgramArguments", [""])[0] == "/bin/zsh"
+        with open(HOME + "/.gemini/antigravity-cli/daemon/cli-server.json") as f:
+            d = json.load(f)
+        os.kill(d["pid"], 0)
+        alive = d.get("mode") == "remote-control"
+        fresh = os.path.exists(d.get("exePath", ""))
+    except (OSError, ValueError, KeyError, plistlib.InvalidFileException):
+        pass
+    if alive and fresh and zsh_env:
+        return
+    try:
+        socket.create_connection(("antigravity.google", 443), 3).close()
+    except OSError:
+        return
+    if alive and "Active turns: 0" not in run("agy", "server", "status"):
+        return
+    uid = os.getuid()
+    if alive:
+        run("launchctl", "bootout", f"gui/{uid}/com.google.antigravity-cli-daemon")
+    else:
+        run("agy", "server", "stop")  # a local-mode server would hold cli-server.lock against remote-control
+    run("agy", "remote-control", "start")
+    try:
+        with open(plist, "rb") as f:
+            p = plistlib.load(f)
+        p["ProgramArguments"] = ["/bin/zsh", "-lic", "exec agy remote-control serve"]
+        p["WorkingDirectory"] = HOME
+        p["ThrottleInterval"] = 30
+        with open(plist + ".tmp", "wb") as f:
+            plistlib.dump(p, f)
+        os.replace(plist + ".tmp", plist)
+        run("launchctl", "bootout", f"gui/{uid}/com.google.antigravity-cli-daemon")
+        for _ in range(10):
+            if subprocess.run(("launchctl", "bootstrap", f"gui/{uid}", plist), stderr=subprocess.DEVNULL).returncode == 0:
+                break
+            time.sleep(0.3)
+    except (OSError, plistlib.InvalidFileException) as e:
+        print("could not reload agy daemon:", e, file=sys.stderr)
+
+
 def recover():
     keep_phone_chats(load()["at"])  # first: the Remote Control servers are starting in this same second
     try:
@@ -186,8 +247,7 @@ def recover():
     with state() as s:
         roll(s)
     wait_online()
-    if shutil.which("agy") and os.path.exists(HOME + "/Library/LaunchAgents/com.google.antigravity-cli-daemon.plist"):
-        run("agy", "remote-control", "start")  # its own login-time start fails with "not signed in"
+    keep_agy_daemon()
     time.sleep(40)  # the tabs Ghostty reopened go first
     # Several rounds: after a hard cut macOS spends a minute asking whether to reopen the old apps, and
     # behind the lock screen on a busy boot a new tab is slow.
@@ -218,6 +278,7 @@ def tick():
         done = None
     if done != boot_id():
         return recover()
+    keep_agy_daemon()
     chats = open_chats()
     with state() as s:
         s["at"] = time.time()
@@ -229,7 +290,8 @@ def selftest():
     globals().update(
         boot_id=lambda: boot,
         open_chats=lambda: {i: {"dir": d, "cmd": "resume " + i, "seen": time.time()} for i, d in tabs.items()},
-        run=lambda *cmd: None, wait_online=lambda: None, lock_screen=lambda: None, keep_phone_chats=lambda at: None,
+        run=lambda *cmd: None, wait_online=lambda: None, lock_screen=lambda: None,
+        keep_phone_chats=lambda at: None, keep_agy_daemon=lambda: None,
     )
     time.sleep = lambda s: None
     with tempfile.TemporaryDirectory() as tmp:
