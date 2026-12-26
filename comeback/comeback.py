@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 HOME = os.path.expanduser("~")
 STATE = os.environ.get("XDG_STATE_HOME", HOME + "/.local/state")
@@ -244,6 +245,40 @@ def keep_agy_daemon():
         print("could not reload agy daemon:", e, file=sys.stderr)
 
 
+def read_print_chats():
+    """Headless `agy -p` runs never open in a UI, so without a view timestamp they pile up as Unread on the phone."""
+    try:
+        with open(HOME + "/.gemini/antigravity-cli/daemon/cli-server.json") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    cutoff = time.time() - 86400
+    cids = set()
+    for log in glob.glob(HOME + "/.gemini/antigravity-cli/log/cli-*.log"):
+        try:
+            if os.path.getmtime(log) >= cutoff:
+                with open(log, "rb") as f:
+                    cids.update(m.decode() for m in re.findall(rb"Print mode: conversation=([0-9a-f-]{36})", f.read()))
+        except OSError:
+            pass
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1))
+    url = f"http://127.0.0.1:{d['port']}/exa.language_server_pb.LanguageServerService/UpdateConversationAnnotations"
+    hdr = {"Content-Type": "application/json", "x-codeium-csrf-token": d["csrfToken"]}
+    for cid in cids:
+        db = f"{HOME}/.gemini/antigravity-cli/conversations/{cid}.db"
+        pb = f"{HOME}/.gemini/antigravity-cli/annotations/{cid}.pbtxt"
+        try:
+            paths = [p for p in (db, db + "-wal") if os.path.exists(p)]
+            if not paths:
+                continue
+            if os.path.exists(pb) and os.path.getmtime(pb) >= max(map(os.path.getmtime, paths)) and "last_user_view_time" in open(pb).read():
+                continue
+            body = json.dumps({"cascadeId": cid, "mergeAnnotations": True, "annotations": {"lastUserViewTime": now}}).encode()
+            urllib.request.urlopen(urllib.request.Request(url, data=body, headers=hdr), timeout=3).read()
+        except OSError:
+            pass
+
+
 def recover():
     keep_phone_chats(load()["at"])  # first: the Remote Control servers are starting in this same second
     try:
@@ -285,6 +320,7 @@ def tick():
     if done != boot_id():
         return recover()
     keep_agy_daemon()
+    read_print_chats()
     chats = open_chats()
     with state() as s:
         s["at"] = time.time()
@@ -297,7 +333,7 @@ def selftest():
         boot_id=lambda: boot,
         open_chats=lambda: {i: {"dir": d, "cmd": "resume " + i, "seen": time.time()} for i, d in tabs.items()},
         run=lambda *cmd: None, wait_online=lambda: None, lock_screen=lambda: None,
-        keep_phone_chats=lambda at: None, keep_agy_daemon=lambda: None,
+        keep_phone_chats=lambda at: None, keep_agy_daemon=lambda: None, read_print_chats=lambda: None,
     )
     time.sleep = lambda s: None
     with tempfile.TemporaryDirectory() as tmp:
