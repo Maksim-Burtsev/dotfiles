@@ -16,6 +16,7 @@ if [[ "$(fdesetup isactive)" == true ]]; then
   sudo fdesetup disable
 fi
 until fdesetup status | grep -q '^FileVault is Off'; do
+  fdesetup status | grep -q 'Decryption in progress' || exit 1
   fdesetup status
   sleep 5
 done
