@@ -196,9 +196,11 @@ def keep_agy_daemon():
     if not os.path.exists(plist) or not shutil.which("agy"):
         return
     alive = fresh = zsh_env = False
+    authed = os.path.exists(HOME + "/.gemini/antigravity-cli/antigravity-oauth-token")
     try:
         with open(plist, "rb") as f:
-            zsh_env = plistlib.load(f).get("ProgramArguments", [""])[0] == "/bin/zsh"
+            args = plistlib.load(f).get("ProgramArguments", [""])
+            zsh_env = args[0] == "/bin/zsh" and args[1:2] == ["-lc"]
         with open(HOME + "/.gemini/antigravity-cli/daemon/cli-server.json") as f:
             d = json.load(f)
         os.kill(d["pid"], 0)
@@ -206,7 +208,7 @@ def keep_agy_daemon():
         fresh = os.path.exists(d.get("exePath", ""))
     except (OSError, ValueError, KeyError, plistlib.InvalidFileException):
         pass
-    if alive and fresh and zsh_env:
+    if alive and fresh and zsh_env and authed:
         return
     try:
         socket.create_connection(("antigravity.google", 443), 3).close()
@@ -223,7 +225,11 @@ def keep_agy_daemon():
     try:
         with open(plist, "rb") as f:
             p = plistlib.load(f)
-        p["ProgramArguments"] = ["/bin/zsh", "-lic", "exec agy remote-control serve"]
+        p["ProgramArguments"] = [
+            "/bin/zsh", "-lc",
+            'export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/python@3.13/bin:$PATH"; '
+            '[ -f "$HOME/.zshrc.local" ] && source "$HOME/.zshrc.local"; exec agy remote-control serve',
+        ]
         p["WorkingDirectory"] = HOME
         p["ThrottleInterval"] = 30
         with open(plist + ".tmp", "wb") as f:
