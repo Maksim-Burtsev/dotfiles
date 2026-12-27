@@ -5,6 +5,7 @@
   "enabledPlugins": {
     "astryx@astryx": true,
     "cc-plugin-you-should-know@builtin": true,
+    "clock@claude-code-clock": true,
     "hallmark@hallmark": true,
     "mattpocock-skills@mattpocock": true,
     "ponytail@ponytail": true,
@@ -18,6 +19,12 @@
     "astryx": {
       "source": {
         "repo": "meta/astryx",
+        "source": "github"
+      }
+    },
+    "claude-code-clock": {
+      "source": {
+        "repo": "Maksim-Burtsev/claude-code-clock",
         "source": "github"
       }
     },
